@@ -1,6 +1,6 @@
 ---
 name: gta-stream-clipper
-description: Transforme des streams GTA (Twitch, Kick, YouTube) en clips verticaux prêts à poster - webcam du streameur en haut (un tiers), gameplay en bas, titre façon texte TikTok (boîte blanche, emojis Apple) posé sur la jonction, sous-titres deux mots par deux mots avec le mot dit en jaune. Clips viraux Twitch (les plus vus, par langue ou streameur, sans clé), lien de rediffusion, recherche automatique des rediffusions GTA 6, live, et une interface graphique (python -m clipper app). Utiliser dès que l'utilisateur dit « clippe ce stream », « fais des clips de <streamer> », « clip le live de », « trouve les streams GTA », « fais-moi des clips GTA 6 », ou donne un lien Twitch/Kick/YouTube de stream à découper en clips.
+description: Transforme des streams GTA (Twitch, Kick, YouTube) et des lives Azar en clips verticaux prêts à poster - webcam du streameur en haut (un tiers), gameplay en bas (sur Azar et les applis du même genre : le streameur en haut, la personne en face en bas, une moitié chacun), titre façon texte TikTok (boîte blanche, emojis Apple) posé sur la jonction, sous-titres deux mots par deux mots avec le mot dit en jaune. Clips viraux Twitch (les plus vus, par langue ou streameur, sans clé), lien de rediffusion, recherche automatique des rediffusions GTA 6, live, et une interface graphique (python -m clipper app). Utiliser dès que l'utilisateur dit « clippe ce stream », « fais des clips de <streamer> », « clip le live de », « trouve les streams GTA », « fais-moi des clips GTA 6 », « clippe ses lives Azar », ou donne un lien Twitch/Kick/YouTube de stream à découper en clips.
 ---
 
 # GTA Stream Clipper
@@ -59,6 +59,10 @@ devant une vraie réaction. Ton travail, c'est de choisir.
    ~10 s) et regarde-la. La webcam doit montrer le streameur (pas de bout de jeu ni de chat dedans), le titre et les
    sous-titres lisibles. Si le cadre de la webcam est faux : `python -m clipper refaire clips/<clip>.json --cam x,y,largeur,hauteur`
    (pixels de la vidéo source). Dans l'interface, l'utilisateur trace ce cadre à la souris dans l'éditeur du clip.
+   Un live **Azar** (deux caméras côte à côte) est reconnu tout seul : le streameur (fenêtre de gauche) en haut,
+   la personne en face en bas, le titre tout en haut et les sous-titres sur la jonction ; le titre automatique dit
+   « sur Azar ». Si un clip Azar est sorti avec une autre mise en page : bouton « 👥 Deux caméras (Azar) » de
+   l'éditeur.
 
 6. **Donne** à l'utilisateur la liste des clips (chemins), et pour chacun le titre et la légende du `.txt`.
 

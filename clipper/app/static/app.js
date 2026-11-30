@@ -315,7 +315,8 @@ async function editClip(id) {
   const cad = c.cadrage || {};
   const trim = {};
   let style = c.style, mots = c.mots, cadrage = "", cam = null; // cadrage : "" = inchangé, "auto", "jeu", "main"
-  const NOMS = { split: "webcam en haut, jeu en bas", jeu: "pas de webcam : le jeu au centre", plein: "streameur en plein écran" };
+  const NOMS = { split: "webcam en haut, jeu en bas", duo: "deux caméras (Azar) : le streameur en haut, l'autre personne en bas",
+    jeu: "pas de webcam : le jeu au centre", plein: "streameur en plein écran" };
   const hasTrim = !!(c.coupe && c.section_ok);
   openModal(`<div class="edit2">
     <div class="ed-top"><div class="ed-prev"><video id="eVid" src="${c.mp4}" controls autoplay playsinline></video></div>
@@ -326,7 +327,7 @@ async function editClip(id) {
         <div class="tcrow"><div class="tc" id="tTc"></div><button id="tPlay">▶ Lire la sélection</button></div>` : ""}
         <div class="row"><button class="primary" id="eSave"${c.section_ok ? "" : " disabled title=\"l'extrait source a été supprimé\""}>Mettre à jour l'aperçu</button>
           <a href="/download/${encodeURIComponent(id)}"><button class="yellow">⬇ Télécharger le MP4</button></a>
-          <button id="eDel">Supprimer</button>${c.lien ? `<a href="${esc(c.lien)}" target="_blank" style="color:var(--muted);font-size:13px">voir sur Twitch</a>` : ""}</div>
+          <button id="eDel">Supprimer</button>${c.lien ? `<a href="${esc(c.lien)}" target="_blank" style="color:var(--muted);font-size:13px">${/kick\.com/.test(c.lien) ? "voir sur Kick" : /youtu/.test(c.lien) ? "voir sur YouTube" : /twitch\.tv/.test(c.lien) ? "voir sur Twitch" : "voir la source"}</a>` : ""}</div>
         <p class="hint" id="eMsg" style="margin-top:8px"></p>
       </div></div>
     ${hasTrim ? `<div class="trim">
@@ -348,7 +349,7 @@ async function editClip(id) {
         <div class="field"><span class="l">Sous-titres (corrige un mot, vide-le pour l'enlever ; les temps restent les mêmes)</span>
           <div class="words">${c.words.map((w, i) => `<input data-i="${i}" value="${esc(w.text)}" size="${Math.max(3, w.text.length)}" title="${w.start.toFixed(1)} s">`).join("")}</div></div>
         <div class="field"><span class="l">Cadrage : ${NOMS[cad.type] || "automatique"}</span>
-          <div class="row" id="eCad"><button data-c="main">✏️ Tracer la webcam</button><button data-c="jeu">Pas de webcam</button><button data-c="auto">Détection automatique</button></div>
+          <div class="row" id="eCad"><button data-c="main">✏️ Tracer la webcam</button><button data-c="duo">👥 Deux caméras (Azar)</button><button data-c="jeu">Pas de webcam</button><button data-c="auto">Détection automatique</button></div>
           <div id="eDraw" class="draw hidden"><img id="eFrame" draggable="false" alt=""><div id="eBox" class="rect hidden"></div></div>
           <p class="hint" id="eCadMsg" style="margin:6px 0 0"></p></div>
       </div>
@@ -375,7 +376,9 @@ async function editClip(id) {
       img.onload = () => { showBox(); draw.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
       img.src = "/frame/" + encodeURIComponent(id);
       msg.textContent = "Clique et glisse pour entourer la webcam du streameur, puis « Mettre à jour l'aperçu ».";
-    } else msg.textContent = cadrage === "jeu" ? "Le jeu sera au centre, sur un fond flouté." : "La webcam sera recherchée de nouveau.";
+    } else msg.textContent = cadrage === "jeu" ? "Le jeu sera au centre, sur un fond flouté."
+      : cadrage === "duo" ? "Les deux caméras (Azar, OmeTV…) seront empilées : le streameur en haut, l'autre personne en bas."
+      : "La webcam sera recherchée de nouveau.";
   });
   let from = null;
   const at = (e) => { const r = img.getBoundingClientRect(); return [Math.min(Math.max(e.clientX - r.left, 0), r.width), Math.min(Math.max(e.clientY - r.top, 0), r.height)]; };

@@ -3,8 +3,10 @@
 La webcam, c'est un visage qui reste au même endroit pendant que le jeu bouge. Autour de lui, le décor de sa pièce
 ne bouge presque pas : la zone calme qui entoure le visage donne le cadre de la webcam.
 
-Trois mises en page :
+Quatre mises en page :
 - « split » : webcam en haut, gameplay en bas (le cas normal) ;
+- « duo »   : deux caméras côte à côte (Azar, OmeTV, Monkey… sur PC) → le streameur en haut, l'autre personne en
+              bas, chacun sur la moitié de l'image ;
 - « plein » : le streameur est en plein écran (pas de jeu) → recadrage vertical sur lui ;
 - « jeu »   : pas de webcam → le jeu au milieu sur un fond flouté.
 """
@@ -22,16 +24,17 @@ OUT_W, OUT_H = 1080, 1920
 
 @dataclass
 class Layout:
-    kind: str                    # split | plein | jeu
+    kind: str                    # split | duo | plein | jeu
     src_w: int
     src_h: int
     cam: tuple | None = None     # recadrage du haut (x, y, w, h) dans l'image source
-    game: tuple | None = None    # recadrage du bas
+    game: tuple | None = None    # recadrage du bas (le jeu, ou la caméra de l'autre personne en « duo »)
     top_h: int = 0               # hauteur du panneau webcam dans la vidéo verticale
     seam_y: int = 960            # où vont les sous-titres et le titre
     face: tuple | None = None    # visage du streameur (x, y, w, h)
     box: tuple | None = None     # cadre complet de la webcam
     conf: float = 0.0            # confiance dans ce cadre
+    other: tuple | None = None   # « duo » : fenêtre de l'autre personne (x, y, w, h)
 
     def to_dict(self):
         return asdict(self)
@@ -225,15 +228,15 @@ def face_box(face, W, H):
     return (x0, y0, min(W, x0 + bw) - x0, min(H, y0 + bh) - y0)
 
 
-def crop_in(box, aspect, focus):
-    """plus grand recadrage de rapport `aspect` (l/h) dans `box`, centré sur `focus`"""
+def crop_in(box, aspect, focus, fy=0.42):
+    """plus grand recadrage de rapport `aspect` (l/h) dans `box`, centré sur `focus` (à `fy` de la hauteur)"""
     x, y, w, h = box
     if w / h > aspect:
         ch, cw = h, h * aspect
     else:
         cw, ch = w, w / aspect
     cx = min(max(focus[0] - cw / 2, x), x + w - cw)
-    cy = min(max(focus[1] - ch * 0.42, y), y + h - ch)
+    cy = min(max(focus[1] - ch * fy, y), y + h - ch)
     return (even(cx), even(cy), even(cw), even(ch))
 
 
@@ -274,17 +277,191 @@ def game_crop(W, H, aspect, cam):
     return (even(x), even(y), even(cw), even(ch))
 
 
+# ------------------------------------------------------------------ deux caméras (Azar, OmeTV…)
+DUO_W = 640  # les fenêtres se cherchent sur des images réduites à cette largeur
+
+
+def _ui_color(small: np.ndarray):
+    """couleur du fond de l'interface (Azar : gris très sombre) : la plus fréquente parmi les pixels immobiles du bord
+    de l'image ; None si le bord n'a pas de couleur unie (un jeu, une caméra plein écran)"""
+    med = np.median(small, axis=0)
+    still = np.abs(small - med).max(axis=3).max(axis=0) < 10
+    h, w = still.shape
+    b = max(2, h // 30)
+    edge = np.zeros((h, w), bool)
+    edge[:b], edge[-b:], edge[:, :b], edge[:, -b:] = True, True, True, True
+    px = med[edge & still]
+    if len(px) < 0.3 * edge.sum():
+        return None
+    q = (px // 12).astype(np.int32)
+    key = q[:, 0] * 10000 + q[:, 1] * 100 + q[:, 2]
+    vals, counts = np.unique(key, return_counts=True)
+    if counts.max() < 0.35 * len(px):
+        return None
+    return px[key == vals[counts.argmax()]].mean(0)
+
+
+def _runs(flags: np.ndarray, min_len: int) -> list[tuple[int, int]]:
+    """suites de True d'au moins `min_len` : [(début, fin exclue)]"""
+    out, start = [], None
+    for i, v in enumerate(list(flags) + [False]):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            if i - start >= min_len:
+                out.append((start, i))
+            start = None
+    return out
+
+
+def duo_panes(frames) -> tuple | None:
+    """Deux fenêtres vidéo de même taille posées sur une interface unie (Azar sur PC : deux grandes fenêtres côte à
+    côte ; ou l'une sur l'autre) → ((x, y, w, h), (x, y, w, h)) dans l'image source, gauche puis droite (ou haut puis
+    bas) ; None sinon. Une fenêtre = ce qui n'a pas la couleur de l'interface sur au moins 40 % des images : une
+    fenêtre noire (« recherche en cours »), une alerte de don ou une caméra sombre n'y changent rien."""
+    H, W = frames[0].shape[:2]
+    s = DUO_W / W
+    small = np.stack([cv2.resize(f, (DUO_W, int(round(H * s))), interpolation=cv2.INTER_AREA)
+                      for f in frames]).astype(np.float32)
+    ui = _ui_color(small)
+    if ui is None:
+        return None
+    share = (np.abs(small - ui).max(axis=3) > 16).mean(0)   # part des images où le pixel n'est pas l'interface
+    content = cv2.medianBlur((share > 0.4).astype(np.uint8), 3).astype(bool)  # pas de fermeture : elle boucherait
+    always_ui = share < 0.05                                                  # l'espace étroit entre les fenêtres
+    h, w = content.shape
+    for axis in (0, 1):  # 0 : côte à côte (les fenêtres se suivent en largeur), 1 : l'une sur l'autre
+        along, across = (w, h) if axis == 0 else (h, w)
+        prof = content.mean(axis=0 if axis == 0 else 1)
+        # l'espace entre deux fenêtres, c'est l'interface sur TOUTES les images, sur toute la hauteur des fenêtres ;
+        # une caméra sombre (pull noir, pièce dans le noir) n'est jamais exactement la couleur de l'interface
+        # sur toutes les images, même quand elle s'en approche
+        mid = (content.mean(axis=1 if axis == 0 else 0) > 0.3)
+        if mid.sum() < 0.3 * across:
+            continue
+        ui_line = (always_ui[mid, :].mean(0) if axis == 0 else always_ui[:, mid].mean(1)) > 0.85
+        runs = [r for r in _runs(~ui_line, int(0.22 * along)) if prof[r[0]:r[1]].mean() > 0.3]
+        if len(runs) < 2:
+            continue
+        runs = sorted(sorted(runs, key=lambda r: r[0] - r[1])[:2])  # les deux plus longues, dans l'ordre
+        (a0, a1), (b0, b1) = runs
+        la, lb = a1 - a0, b1 - b0
+        if not 0.7 < la / lb < 1.43 or b0 - a1 > 0.08 * along or (la + lb) < 0.6 * along:
+            continue
+        if 0.9 < la / lb < 1.11:  # même taille à quelques pixels près : une alerte de don collée au bord en rajoutait
+            k = min(la, lb)
+            runs = [(a0, a0 + k), (b0, b0 + k)]
+        spans = []
+        for r0, r1 in runs:
+            band = content[:, r0:r1] if axis == 0 else content[r0:r1, :]
+            cross = band.mean(axis=1 if axis == 0 else 0) > 0.35
+            # une caméra sombre par endroits (t-shirt noir, pièce dans le noir) coupe la fenêtre en morceaux :
+            # on recolle les morceaux séparés de moins de 15 % de la hauteur
+            cr = _runs(cross, int(0.04 * across))
+            merged = []
+            for c in cr:
+                if merged and c[0] - merged[-1][1] < 0.15 * across:
+                    merged[-1] = (merged[-1][0], c[1])
+                else:
+                    merged.append(c)
+            if not merged:
+                break
+            spans.append(max(merged, key=lambda r: r[1] - r[0]))
+        if len(spans) < 2:
+            continue
+        (c0a, c1a), (c0b, c1b) = spans
+        if min(c1a, c1b) - max(c0a, c0b) < 0.5 * max(c1a - c0a, c1b - c0b) or max(c1a - c0a, c1b - c0b) < 0.3 * across:
+            continue  # pas à la même hauteur (ou pas assez hautes) : pas deux caméras d'une appli
+        # deux caméras d'une même appli ont la même taille : la fenêtre la plus claire donne la hauteur des deux
+        c0, c1 = min(c0a, c0b), max(c1a, c1b)
+        panes = [(r0, c0, r1 - r0, c1 - c0) if axis == 0 else (c0, r0, c1 - c0, r1 - r0) for r0, r1 in runs]
+        out = []
+        for (x, y, pw, ph) in panes:
+            if not 0.45 < pw / ph < 2.4:
+                break
+            k = 0.02  # on rentre un peu dans la fenêtre : ses coins arrondis ne doivent pas se voir
+            out.append((even((x + k * pw) / s), even((y + k * ph) / s), even(pw * (1 - 2 * k) / s),
+                        even(ph * (1 - 2 * k) / s)))
+        if len(out) == 2:
+            return tuple(out)
+    return None
+
+
+def inside(face, box) -> bool:
+    x, y, w, h = box
+    cx, cy = face[0] + face[2] / 2, face[1] + face[3] / 2
+    return x <= cx <= x + w and y <= cy <= y + h
+
+
+def duo_layout(frames, det, panes, found, prefer: int | None = None) -> Layout | None:
+    """Le streameur en haut, l'autre personne en bas. Le streameur, c'est la fenêtre de gauche (ou du haut) : sur
+    Azar et les applis du même genre, sa propre caméra est toujours à gauche. (Se fier au visage le plus immobile
+    ne marche pas : une inconnue assise sans bouger l'emporte sur un streameur qui gesticule.) Chaque moitié est
+    cadrée sur les visages de sa fenêtre."""
+    H, W = frames[0].shape[:2]
+    pres = [max([p for f, p in found if inside(f, pane)] or [0.0]) for pane in panes]
+    if max(pres) == 0 and not any(inside(f[:4], pane) for fr in frames[::2] for f in faces(fr, det) for pane in panes):
+        return None  # deux fenêtres sans personne dedans : pas des caméras (deux vidéos, un jeu en écran partagé)
+    me = 0 if prefer is None else prefer
+    streamer, other = panes[me], panes[1 - me]
+    half = OUT_H // 2
+
+    def focus(pane, stable_first):
+        """(centre visé, visage stable ou None, largeur médiane des visages ou 0)"""
+        fs = [f for f, _ in found if inside(f, pane)] if stable_first else []
+        if fs:
+            f = fs[0]
+            return (f[0] + f[2] / 2, f[1] + f[3] / 2), f, f[2]
+        fl = [f for fr in frames for f in faces(fr, det) if inside(f[:4], pane)]
+        if fl:
+            return (float(np.median([f[0] + f[2] / 2 for f in fl])), float(np.median([f[1] + f[3] / 2 for f in fl]))), \
+                None, float(np.median([f[2] for f in fl]))
+        x, y, w, h = pane
+        return (x + w / 2, y + h * 0.42), None, 0.0
+
+    def framed(pane, aspect, center, face_w, fy):
+        """la moitié d'image : toute la fenêtre, ou un peu plus serré (72 % au plus) quand la personne est loin de
+        sa caméra, pour que son visage fasse environ un cinquième de la largeur. `fy` : hauteur du visage dans la
+        moitié (le streameur un peu plus bas, pour laisser la place au titre au-dessus de sa tête)"""
+        c = crop_in(pane, aspect, center, fy)
+        z = min(1.0, max(0.72, face_w / 0.2 / c[2])) if face_w else 1.0
+        if z >= 0.98:
+            return c
+        x, y, w, h = pane
+        cw, ch = c[2] * z, c[3] * z
+        cx = min(max(center[0] - cw / 2, x), x + w - cw)
+        cy = min(max(center[1] - ch * fy, y), y + h - ch)
+        return (even(cx), even(cy), even(cw), even(ch))
+
+    fc, face, fw = focus(streamer, True)
+    fo, _, ow = focus(other, False)
+    top = framed(streamer, OUT_W / half, fc, fw, 0.52)
+    bot = framed(other, OUT_W / (OUT_H - half), fo, ow, 0.42)
+    log(f"deux caméras (type Azar) : le streameur {int(streamer[2])}x{int(streamer[3])} en haut, l'autre personne "
+        f"{int(other[2])}x{int(other[3])} en bas")
+    return Layout("duo", W, H, cam=top, game=bot, top_h=half, seam_y=half, face=tuple(face) if face else None,
+                  box=tuple(streamer), conf=9.0, other=tuple(other))
+
+
 SURE = 2.85      # au-dessus : une vraie bordure de webcam a été trouvée
 PRESENT = 0.7    # en dessous : il faut que le visage soit là sur presque toutes les images pour y croire
 
 
-def detect(video, forced_cam=None, t0=None, dur=None) -> Layout:
-    """`t0`, `dur` : la plage du clip dans l'extrait (la mise en page peut changer juste avant ou juste après)"""
+def detect(video, forced_cam=None, t0=None, dur=None, mode: str | None = None) -> Layout:
+    """`t0`, `dur` : la plage du clip dans l'extrait (la mise en page peut changer juste avant ou juste après).
+    `mode` : « duo » pour chercher d'abord deux caméras (bouton de l'éditeur), « split » pour ne pas les chercher."""
     frames = sample_frames(video, t0=t0, dur=dur)
     H, W = frames[0].shape[:2]
     det = cv2.FaceDetectorYN.create(str(YUNET), "", (320, 320), 0.75, 0.3, 50)
     found = stable_faces(frames, det)
     conf = 9.0
+    if not forced_cam and mode != "split":
+        panes = duo_panes(frames)
+        L = duo_layout(frames, det, panes, found) if panes else None
+        if L:
+            return L
+        if mode == "duo":
+            log("pas de deux caméras côte à côte sur ce clip : détection habituelle")
     if forced_cam:
         box = tuple(float(v) for v in forced_cam)
         inside = [f for f, _ in found if box[0] <= f[0] + f[2] / 2 <= box[0] + box[2]

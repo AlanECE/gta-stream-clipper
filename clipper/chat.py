@@ -4,6 +4,7 @@ quand le chat réagit en masse qu'il y a un clip à faire. Aucun message n'est g
 
 - rediffusion Twitch : l'API publique du lecteur Twitch (la même que celle du site), échantillonnée toutes les 15 s ;
 - rediffusion YouTube : le chat du replay via yt-dlp ;
+- rediffusion Kick : l'API publique du site Kick (environ 5 s de messages par appel), échantillonnée toutes les 15 s ;
 - live Twitch : connexion anonyme au chat (IRC, en lecture seule, sans compte).
 """
 from __future__ import annotations
@@ -35,7 +36,8 @@ Sadge Kappa 4Head Jebaited EZ Clap catJAM Aware Clueless WAYTOODANK BatChest Kre
 BibleThump WutFace DansGame HUH Stare Susge pepeLaugh PepeLaugh peepoGiggles OMEGADANCE GIGACHAD Copium Prayge D: WICKED
 NOWAYING Deadge Bedge KomodoHype SeemsGood PepeHands FeelsBadMan FeelsGoodMan monkaHmm widepeepoHappy Wokege Okayge
 Pepega 5Head LuL EleGiggle TriHard SwiftRage haHAA ratJAM ppL Nerdge Erm ome44 xqcL forsenE Kekw Saved Classic
-RIPBOZO ratirl COPIUM BASED SCHIZO Cinema catKISS peepoClap PogO FeelsStrongMan OOOO AYAYA ResidentSleeper""".split())
+RIPBOZO ratirl COPIUM BASED SCHIZO Cinema catKISS peepoClap PogO FeelsStrongMan OOOO AYAYA ResidentSleeper
+KEKLEO HYPERCLAP WeirdChamp emojiAngel emojiCrying emojiLol emojiFire emojiSkull vibePls""".split())  # + Kick
 _EMOJI = re.compile("[\U0001F300-\U0001FAFF\U0001F600-\U0001F64F\u2600-\u27BF\U0001F900-\U0001F9FF]")
 _LAUGH = re.compile(r"(?:a?h+a+){2,}h*|(?:h+e+){2,}|(?:h+i+){2,}|(?:j+a+){2,}|(?:x+a+){2,}|a?(?:h+a+h+)+a*", re.I)
 _ONOMATO = re.compile(
@@ -167,9 +169,78 @@ def youtube_replay_rate(url: str, start: float, end: float, work: Path):
     return (counts, reacts) if counts.sum() > 20 else (None, [])
 
 
+_KICK_EMOTE = re.compile(r"\[emote:\d+:([^\]]+)\]")
+
+
+def _kick_page(channel_id, t_iso: str) -> list[tuple[str, str | None]] | None:
+    """les messages du chat Kick à partir de cet instant (l'API renvoie environ 5 s de messages)"""
+    from .source import kick_api
+    for essai in range(3):
+        try:
+            d = kick_api(f"v2/channels/{channel_id}/messages?start_time={t_iso}")
+            out = []
+            for m in (d.get("data") or {}).get("messages") or []:
+                raw = m.get("content") or ""
+                names = _KICK_EMOTE.findall(raw)
+                text = _KICK_EMOTE.sub(lambda g: f" {g.group(1)} ", raw)
+                out.append((m.get("created_at") or "", reaction(text, len(names))))
+            return out
+        except Exception:
+            time.sleep(1 + essai)
+    return None
+
+
+def kick_vod_rate(k: dict, start: float, end: float, step: int = 15):
+    """chat d'une rediffusion Kick : même mesure que pour Twitch (un point toutes les 15 s)"""
+    import datetime as dt
+    t0 = dt.datetime.fromisoformat(str(k["start"]).replace("Z", "+00:00").replace(" ", "T"))
+    if t0.tzinfo is None:
+        t0 = t0.replace(tzinfo=dt.timezone.utc)
+    n = int(end - start)
+    rate = np.full(n, np.nan, dtype=np.float32)
+    offsets = list(range(int(start), int(end), step))
+    log(f"chat Kick : {len(offsets)} points de mesure…")
+
+    def page(o):
+        iso = (t0 + dt.timedelta(seconds=o)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        return o, _kick_page(k["channel_id"], iso)
+
+    with ThreadPoolExecutor(8) as ex:
+        pages = list(ex.map(page, offsets))
+    reacts: list[tuple[float, str]] = []
+    total = 0
+    for o, msgs in pages:
+        if msgs is None:
+            continue
+        total += len(msgs)
+        times = []
+        for when, lab in msgs:
+            try:
+                t = (dt.datetime.fromisoformat(when.replace("Z", "+00:00")) - t0).total_seconds()
+            except ValueError:
+                t = float(o)
+            times.append(t)
+            if lab:
+                reacts.append((t, lab))
+        w = sum(weight(lab) for _, lab in msgs)
+        span = max(times[-1] - times[0], 1.0) if len(times) >= 5 else 5.0
+        i0 = int(o - start)
+        rate[i0:i0 + step] = w / span
+    if np.isnan(rate).all() or total == 0:
+        return None, []
+    idx = np.arange(n)
+    ok = ~np.isnan(rate)
+    log(f"chat : {len(reacts)} réactions repérées ({len(reacts) / max(1, total):.0%} des messages lus)")
+    return np.interp(idx, idx[ok], rate[ok]).astype(np.float32), sorted(reacts)
+
+
 def for_vod(url: str, inf: dict, start: float, end: float, work: Path, plat: str):
     """(débit pondéré du chat par seconde ou None, réactions [(temps du stream, libellé)])"""
     try:
+        if plat == "kick":
+            from .source import kick_chat_info
+            k = kick_chat_info(url, inf)
+            return kick_vod_rate(k, start, end) if k and k.get("channel_id") else (None, [])
         if plat == "twitch":
             from .source import twitch_vod_id
             vid = twitch_vod_id(url, inf)

@@ -33,7 +33,7 @@ def write_clip(opts, out_dir: Path, base: str, section: Path, layout, words, t_i
         title = ""
     render.render(section, mp4, layout, words, t_in, dur, title, streamer, **st)
     tag = slug(streamer, 30).replace("-", "")
-    jeu_tag = slug(opts.jeu, 20).replace("-", "")
+    jeu_tag = slug(render.jeu_of(opts.jeu, layout), 20).replace("-", "")
     (out_dir / f"{base}.txt").write_text(
         f"{title}\n\n"
         f"Légende : {title} #{jeu_tag} #{tag} #clips #twitch #fyp\n\n"
@@ -119,8 +119,9 @@ def clip_stream(url: str, opts) -> list[Path]:
         dur = m.end - m.start
         words = _words_in(m.words, m.start, m.end, m.start)
         title = titles.get(id(m)) or opts.titre
-        title = render.fill_title(title, streamer, opts.jeu) if title \
-            else render.auto_title(streamer, opts.jeu, analyze.mood(words), n - 1, opts.titre_langue)
+        jeu = render.jeu_of(opts.jeu, layout)
+        title = render.fill_title(title, streamer, jeu) if title \
+            else render.auto_title(streamer, jeu, analyze.mood(words), n - 1, opts.titre_langue)
         link = url
         if plat == "twitch" and "/videos/" in url:
             link = f"{url}?t={twitch_t(t0)}"
@@ -250,7 +251,8 @@ def redo_with(json_path: str | Path, title: str | None = None, words: list[dict]
               t_in: float | None = None, dur: float | None = None) -> Path:
     """refaire un clip avec un titre, des sous-titres (mots aux mêmes temps), un style ou un cadrage modifiés
     (interface). `cam` : cadre de la webcam tracé à la main (x, y, largeur, hauteur dans l'image source) ;
-    `mise_en_page` : « auto » (détection), « jeu » (pas de webcam : le jeu au centre)."""
+    `mise_en_page` : « auto » (détection), « jeu » (pas de webcam : le jeu au centre), « duo » (deux caméras type
+    Azar : le streameur en haut, l'autre personne en bas)."""
     jp = Path(json_path)
     meta = json.loads(jp.read_text(encoding="utf-8"))
     section = Path(meta["section"])
@@ -261,8 +263,8 @@ def redo_with(json_path: str | Path, title: str | None = None, words: list[dict]
         L = facecam.detect(section, [float(v) for v in cam], meta["t_in"], meta["dur"])
     elif mise_en_page == "jeu":
         L = facecam.Layout("jeu", L.src_w, L.src_h, seam_y=1420)
-    elif mise_en_page == "auto":
-        L = facecam.detect(section, None, meta["t_in"], meta["dur"])
+    elif mise_en_page in ("auto", "duo"):
+        L = facecam.detect(section, None, meta["t_in"], meta["dur"], mode=mise_en_page if mise_en_page == "duo" else None)
     if words is not None:
         meta["words"] = [{"start": float(w["start"]), "end": float(w["end"]), "text": str(w["text"]).strip()}
                          for w in words if str(w.get("text", "")).strip()]
@@ -450,8 +452,9 @@ def clip_from_viral(c: dict, opts, index: int = 0) -> Path:
     wav.unlink(missing_ok=True)
     layout = facecam.detect(section, opts.cam, 0.0, dur)
     words = _words_in(ws, 0.0, dur, 0.0)
-    title = render.fill_title(opts.titre, streamer, opts.jeu) if opts.titre \
-        else render.auto_title(streamer, opts.jeu, analyze.mood(words), index, opts.titre_langue)
+    jeu = render.jeu_of(opts.jeu, layout)
+    title = render.fill_title(opts.titre, streamer, jeu) if opts.titre \
+        else render.auto_title(streamer, jeu, analyze.mood(words), index, opts.titre_langue)
     name = f"{slug(c.get('login') or streamer, 30)}_viral_{slug(c.get('id') or 'clip', 12)}"
     out = write_clip(opts, out_dir, name, section, layout, words, 0.0, dur, title, streamer,
                      {"source": c.get("url"), "source_link": c.get("url"), "viral": c, "langue": lang})

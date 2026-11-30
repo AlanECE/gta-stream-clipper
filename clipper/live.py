@@ -321,8 +321,9 @@ def _session(url: str, opts, inf: dict, stop_at: float, pause) -> list[Path]:
                     if layout.kind == "split" and (best_layout is None or layout.conf > best_layout.conf):
                         best_layout = layout
                     words = _words_in(ws, st, en, st)
-                    title = render.fill_title(opts.titre, streamer, opts.jeu) if opts.titre \
-                        else render.auto_title(streamer, opts.jeu, analyze.mood(words), n - 1, opts.titre_langue)
+                    jeu = render.jeu_of(opts.jeu, layout)
+                    title = render.fill_title(opts.titre, streamer, jeu) if opts.titre \
+                        else render.auto_title(streamer, jeu, analyze.mood(words), n - 1, opts.titre_langue)
                     base_name = f"{slug(streamer, 30)}_live_{dt.datetime.now():%Y%m%d_%H%M%S}"
                     reacts = live_chat.reactions(rec.t0) if live_chat else []
                     made.append(write_clip(opts, out_dir, base_name, section, layout, words, st - s0, en - st, title,

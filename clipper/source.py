@@ -11,6 +11,136 @@ from .util import log, run, ytdlp
 
 VIDEO_FMT = "best[height<=1080][vcodec!=none][acodec!=none]/bv*[height<=1080]+ba/best"
 AUDIO_FMT = "Audio_Only/bestaudio/worst"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+KICK_VOD = re.compile(r"kick\.com/(?:[\w-]+/)?videos?/([0-9a-fA-F-]{36})")
+
+
+def kick_api(path: str):
+    """l'API publique du site Kick (celle de son lecteur), sans compte"""
+    import urllib.request
+    req = urllib.request.Request(f"https://kick.com/api/{path}", headers={"User-Agent": UA, "Accept": "application/json"})
+    return json.loads(urllib.request.urlopen(req, timeout=20).read())
+
+
+_KICK_CACHE: dict = {}
+
+
+def _get(url: str, timeout=20) -> str:
+    import urllib.request
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=timeout) \
+        .read().decode("utf-8", "replace")
+
+
+def _ivs_master(manifest_url: str) -> str | None:
+    """Le flux public d'une rediffusion Kick derrière la liste de lecture « MediaTailor » que donne yt-dlp pour les
+    nouveaux identifiants. Cette liste-là est liée à une session et refuse d'être lue plusieurs fois en même temps
+    (« Invalid data found ») : l'outil, lui, lit le son par morceaux en parallèle. Ses segments sont ceux du flux
+    public (stream.kick.com/…/media/hls/160p30/0.ts), dont la liste maître se lit sans limite."""
+    try:
+        txt = _get(manifest_url)
+    except Exception:  # noqa: BLE001
+        return None
+    seg = next((ln.strip() for ln in txt.splitlines() if "/media/hls/" in ln and ln.strip().startswith("http")), None)
+    if not seg:
+        return None
+    master = re.sub(r"/media/hls/.*$", "/media/hls/master.m3u8", seg)
+    try:
+        return master if "#EXT-X-STREAM-INF" in _get(master) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def kick_vod(url: str) -> dict | None:
+    """Rediffusion Kick → {id, title, duration, uploader, channel_id, start, hls}, ou None (yt-dlp prend le relais).
+
+    Kick a deux sortes de liens de rediffusion (novembre 2026) : les anciens identifiants (« 90cf73c0-… »), que
+    yt-dlp ne trouve plus (« NOT_FOUND ») mais que l'API du site donne encore avec leur flux HLS ; et les nouveaux
+    (« 01a228ef-… »), que yt-dlp trouve, mais derrière une liste de lecture qui ne se lit pas en parallèle. Dans les
+    deux cas, on finit sur le flux public de la rediffusion."""
+    m = KICK_VOD.search(url)
+    if not m:
+        return None
+    vid = m.group(1).lower()
+    if vid in _KICK_CACHE:
+        return _KICK_CACHE[vid]
+    out = None
+    try:
+        d = kick_api(f"v1/video/{vid}")
+        ls = d.get("livestream") or {}
+        ch = ls.get("channel") or {}
+        if d.get("source"):
+            out = {"title": ls.get("session_title") or "", "duration": (ls.get("duration") or 0) / 1000,
+                   "uploader": (ch.get("user") or {}).get("username") or ch.get("slug") or "",
+                   "channel_id": ls.get("channel_id"), "start": ls.get("start_time") or ls.get("created_at"),
+                   "hls": d["source"]}
+    except Exception:  # noqa: BLE001 (404 : un nouvel identifiant)
+        pass
+    if out is None:
+        try:
+            inf = json.loads(ytdlp("-J", "--no-playlist", url).stdout)
+        except Exception:  # noqa: BLE001 (yt-dlp dira lui-même pourquoi, plus loin)
+            _KICK_CACHE[vid] = None
+            return None
+        fmts = [f for f in inf.get("formats") or [] if f.get("url")]
+        master = next((x for x in (_ivs_master(f["url"]) for f in fmts[:2]) if x), None)
+        if not master:
+            _KICK_CACHE[vid] = None
+            return None
+        info = kick_chat_info(url, inf) or {}
+        out = {"title": inf.get("title") or "", "duration": float(inf.get("duration") or 0),
+               "uploader": inf.get("uploader") or inf.get("uploader_id") or "", "channel_id": info.get("channel_id"),
+               "start": info.get("start"), "hls": master}
+    _KICK_CACHE[vid] = {"id": vid, "is_live": False, "webpage_url": url, "extractor_key": "kick", **out}
+    return _KICK_CACHE[vid]
+
+
+def kick_chat_info(url: str, inf: dict) -> dict | None:
+    """ce qu'il faut pour lire le chat d'une rediffusion Kick passée par yt-dlp : l'identifiant de la chaîne et
+    l'heure de début du live"""
+    import datetime as dt
+    if inf.get("channel_id") and inf.get("start"):
+        return inf
+    m = re.search(r"kick\.com/([\w-]+)/videos?/", url)
+    slug = inf.get("uploader_id") or (m.group(1) if m else None)
+    ts = inf.get("timestamp") or inf.get("release_timestamp")
+    if not slug or not ts:
+        return None
+    try:
+        ch = kick_api(f"v2/channels/{slug}")
+    except Exception:  # noqa: BLE001 (sans le chat, on se fie au son)
+        return None
+    return {"channel_id": ch.get("id"),
+            "start": dt.datetime.fromtimestamp(float(ts), dt.timezone.utc).isoformat()}
+
+
+def kick_hls(url: str, audio=False, low=False) -> str | None:
+    """le flux d'une rediffusion Kick : 1080p (ou moins), 160p pour regarder quelques images, ou le plus léger
+    pour le son (Kick n'a pas de flux audio seul)"""
+    k = kick_vod(url)
+    if not k:
+        return None
+    master = k["hls"]
+    try:
+        import urllib.request
+        txt = urllib.request.urlopen(urllib.request.Request(master, headers={"User-Agent": UA}), timeout=20) \
+            .read().decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 (le maître lui-même se lit aussi avec ffmpeg)
+        return master
+    variants = []
+    lines = txt.splitlines()
+    for i, ln in enumerate(lines):
+        if ln.startswith("#EXT-X-STREAM-INF") and i + 1 < len(lines):
+            res = re.search(r"RESOLUTION=(\d+)x(\d+)", ln)
+            h = int(res.group(2)) if res else 0
+            variants.append((h, lines[i + 1].strip()))
+    if not variants:
+        return master
+    base = master.rsplit("/", 1)[0] + "/"
+    if audio or low:
+        h, u = min(variants)
+    else:
+        h, u = max((v for v in variants if v[0] <= 1080), default=max(variants))
+    return u if u.startswith("http") else base + u
 
 
 def normalize(target: str) -> str:
@@ -46,6 +176,9 @@ def info(url: str) -> dict:
         w, h, fps, dur = video_info(url)
         return {"id": Path(url).stem, "title": Path(url).stem, "duration": dur, "is_live": False,
                 "uploader": None, "webpage_url": url, "extractor_key": "fichier"}
+    k = kick_vod(url)
+    if k:
+        return k
     return json.loads(ytdlp("-J", "--no-playlist", url).stdout)
 
 
@@ -65,6 +198,9 @@ def twitch_vod_id(url: str, inf: dict | None = None) -> str | None:
 def media_urls(url: str, audio=False) -> list[str]:
     if is_local(url):
         return [url]
+    k = kick_hls(url, audio=audio)
+    if k:
+        return [k]
     out = ytdlp("-g", "-f", AUDIO_FMT if audio else VIDEO_FMT, "--no-playlist", url).stdout
     urls = [x.strip() for x in out.splitlines() if x.strip().startswith("http")]
     if not urls:
@@ -176,6 +312,9 @@ def low_video_url(url: str) -> str | None:
     if is_local(url):
         return url
     try:
+        k = kick_hls(url, low=True)
+        if k:
+            return k
         out = ytdlp("-g", "-f", "worst[height>=144][vcodec!=none]/worst", "--no-playlist", url).stdout
         return next((x.strip() for x in out.splitlines() if x.strip().startswith("http")), None)
     except RuntimeError:

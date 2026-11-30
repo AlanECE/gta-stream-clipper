@@ -2,10 +2,11 @@
 
 <h1 align="center">GTA Stream Clipper</h1>
 
-<p align="center"><b>Des streams GTA 6 aux clips verticaux prêts à poster.</b><br>
+<p align="center"><b>Des streams GTA 6 (et des lives Azar) aux clips verticaux prêts à poster.</b><br>
 Il trouve les moments qui ont déjà fait le buzz sur Twitch, ou il écoute une rediffusion (Twitch, Kick) ou un live,
-et sort des clips 1080x1920 : la webcam du streameur en haut, le jeu en dessous, un titre avec emojis et les
-sous-titres mot à mot. Gratuit, open source, sans compte et sans clé d'API.</p>
+et sort des clips 1080x1920 : la webcam du streameur en haut, le jeu en dessous (sur Azar : le streameur en haut, la
+personne en face en bas), un titre avec emojis et les sous-titres mot à mot. Gratuit, open source, sans compte et
+sans clé d'API.</p>
 
 <p align="center">
   <a href="https://github.com/AlanECE/gta-stream-clipper/releases/latest/download/GTA-Stream-Clipper-Setup.exe"><img src="https://img.shields.io/badge/%E2%AC%87%20T%C3%A9l%C3%A9charger-Windows-c026d3?style=for-the-badge" height="40" alt="Télécharger pour Windows"></a>
@@ -20,7 +21,9 @@ sous-titres mot à mot. Gratuit, open source, sans compte et sans clé d'API.</p
   <img src="docs/screenshots/exemple-gotaga.jpg" width="230" alt="Un clip de Gotaga sorti par l'application">
   &nbsp;
   <img src="docs/screenshots/exemple-anyme023.jpg" width="230" alt="Un clip d'Anyme023 sorti par l'application">
-  <br><sub>Deux clips viraux sortis par l'application, sans retouche</sub>
+  &nbsp;
+  <img src="docs/screenshots/exemple-azar.jpg" width="230" alt="Un live Azar de Jolavanille sur Kick, remis en vertical">
+  <br><sub>Deux clips viraux et un live Azar (Jolavanille, sur Kick) sortis par l'application, sans retouche</sub>
 </p>
 
 Une application (Windows et Mac), un outil en ligne de commande et un skill pour
@@ -34,7 +37,11 @@ Une application (Windows et Mac), un outil en ligne de commande et un skill pour
   remet au format vertical, avec le titre et les sous-titres.
 - **🔗 Depuis un lien** : une rediffusion Twitch ou Kick (YouTube marche aussi). Il écoute le stream, repère les moments
   où le streameur s'emballe et ceux où le chat explose (emotes, emojis, « MDR », « ????? »), et te les propose
-  avec ce qu'il dit et les réactions du chat (💬 KEKW ×15 · MDR ×11).
+  avec ce qu'il dit et les réactions du chat (💬 KEKW ×15 · MDR ×11). Le chat est lu sur Twitch, YouTube **et Kick**.
+- **👥 Lives Azar** (et les applis du même genre, OmeTV, Monkey… sur PC) : quand le stream montre deux caméras côte à
+  côte, il les reconnaît tout seul et les empile : **le streameur en haut, la personne en face en bas**, chacun sur
+  la moitié de l'image, le titre tout en haut et les sous-titres sur la jonction. Rien à régler ; dans l'éditeur, le
+  bouton « 👥 Deux caméras (Azar) » force cette mise en page.
 - **🔴 En direct** : les lives GTA du moment (filtrés par langue). Tu en choisis un, il le regarde et sort un clip
   environ une minute après chaque moment fort. Avec la **veille**, il attend qu'une chaîne passe en direct, clippe,
   puis attend son live suivant : sur un serveur, il reste branché sur les lives jour et nuit.
@@ -205,11 +212,12 @@ Pour un vrai nom de domaine en HTTPS, mets un proxy (Caddy, Nginx) devant le por
 | Étape | Ce qu'il fait |
 |---|---|
 | Clips viraux | l'accès public du site Twitch (le même que yt-dlp) donne les clips les plus vus ; chaque clip est repris tel quel, avec son vrai son |
-| Moments d'un stream | le volume de sa voix par rapport à son niveau normal, et le chat Twitch ou YouTube : sa vitesse, et surtout ses réactions (emotes KEKW ou LUL, emojis 😂, « MDR », « PTN », « ????? », cris en majuscules) bien au-dessus de l'habitude du stream |
+| Moments d'un stream | le volume de sa voix par rapport à son niveau normal, et le chat Twitch, YouTube ou Kick : sa vitesse, et surtout ses réactions (emotes KEKW ou LUL, emojis 😂, « MDR », « PTN », « ????? », cris en majuscules) bien au-dessus de l'habitude du stream |
 | Paroles | Whisper (faster-whisper) transcrit chaque moment sur ton ordinateur ; les mots de réaction (« bro », « chat », « oh my god »…) font monter le score |
 | Cinématiques | les bandes noires des scènes du jeu font baisser le score (les paroles sont celles des personnages) |
 | Webcam | un visage qui ne bouge pas pendant que le jeu bouge, et les bordures nettes autour de lui (le même cadre pour tout le stream) ; une webcam sans bordure est cadrée autour du visage |
-| Clip | webcam en haut (un tiers), jeu en bas, titre en boîte blanche sur la jonction, sous-titres mot à mot, son normalisé à -14 LUFS |
+| Deux caméras (Azar) | deux fenêtres vidéo de même taille posées sur une interface unie, séparées par une bande qui reste de la couleur de l'interface sur toutes les images (une caméra sombre ne la coupe pas) ; la fenêtre de gauche est celle du streameur |
+| Clip | webcam en haut (un tiers), jeu en bas, titre en boîte blanche sur la jonction, sous-titres mot à mot, son normalisé à -14 LUFS ; Azar : une moitié chacun |
 
 Le chat n'est **ni gardé ni affiché** : seules ses réactions sont comptées, moment par moment. S'il n'y a pas de webcam, le jeu est posé au centre sur un fond flouté ; si le
 streameur est en plein écran, l'image est recadrée sur lui.

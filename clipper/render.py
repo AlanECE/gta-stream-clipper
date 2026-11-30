@@ -1,5 +1,6 @@
 """Fabriquer le clip vertical : webcam en haut, gameplay en bas, titre façon TikTok posé sur la jonction,
-sous-titres mot par mot (ou 2 par 2) avec le mot dit surligné."""
+sous-titres mot par mot (ou 2 par 2) avec le mot dit surligné. Clip Azar (« duo ») : le streameur en haut, l'autre
+personne en bas, le titre tout en haut et les sous-titres sur la jonction."""
 from __future__ import annotations
 
 import re
@@ -61,6 +62,14 @@ def display_name(name: str) -> str:
     if len(parts) > 1 and all(len(p) >= 3 for p in parts):
         return " ".join(p[:1].upper() + p[1:] for p in parts)
     return name[:1].upper() + name[1:] if name.islower() else name
+
+
+def jeu_of(jeu: str | None, layout: Layout | None) -> str:
+    """un clip à deux caméras vient d'Azar (ou d'une appli du même genre), pas de GTA : le titre et les hashtags le
+    disent, sauf si l'utilisateur a choisi un autre nom que celui par défaut"""
+    if layout is not None and layout.kind == "duo" and (not jeu or jeu == "GTA 6"):
+        return "Azar"
+    return jeu or "GTA 6"
 
 
 def auto_title(streamer: str, jeu: str, mood: str, index: int, lang: str = "fr") -> str:
@@ -215,13 +224,15 @@ def positions(L: Layout, sub_y: float | None) -> tuple[int, int]:
     """(centre vertical du titre, ligne des sous-titres)"""
     if L.kind == "split":
         return L.top_h, int(OUT_H * (sub_y or 0.68))
+    if L.kind == "duo":  # deux visages, un par moitié : titre tout en haut, sous-titres sur la jonction
+        return int(OUT_H * 0.12), int(OUT_H * (sub_y or 0.5))
     if L.kind == "plein":
         return int(OUT_H * 0.30), int(OUT_H * (sub_y or 0.68))
     return int((OUT_H - OUT_W * 9 / 16) / 2 - 110), int(OUT_H * (sub_y or 0.70))
 
 
 def filter_graph(L: Layout, sep: int, title_xy: tuple[int, int] | None) -> str:
-    if L.kind == "split":
+    if L.kind in ("split", "duo"):  # « duo » : la caméra de l'autre personne à la place du jeu
         cx, cy, cw, ch = L.cam
         gx, gy, gw, gh = L.game
         bot = OUT_H - L.top_h
